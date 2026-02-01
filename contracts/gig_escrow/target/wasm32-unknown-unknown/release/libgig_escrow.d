@@ -1,0 +1,1 @@
+/Users/akshmnd/Dev\ Projects/larky/larky-app/contracts/gig_escrow/target/wasm32-unknown-unknown/release/libgig_escrow.rlib: /Users/akshmnd/Dev\ Projects/larky/larky-app/contracts/gig_escrow/src/lib.rs

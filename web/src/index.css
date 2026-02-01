@@ -1,0 +1,83 @@
+/* ===== LARKY - FREITAG INDUSTRIAL DESIGN SYSTEM ===== */
+
+/* Font Imports - Monospace Industrial */
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
+
+:root {
+  /* Typography */
+  font-family: 'IBM Plex Mono', 'Courier New', monospace;
+  line-height: 1.5;
+  font-weight: 400;
+
+  /* Color Scheme - Dark Only */
+  color-scheme: dark;
+  color: #ffffff;
+  background-color: #000000;
+
+  /* Raw Pixel Look */
+  font-synthesis: none;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: unset;
+}
+
+a {
+  font-weight: 500;
+  color: #00FF00;
+  text-decoration: none;
+}
+
+a:hover {
+  color: #00cc00;
+  text-decoration: underline;
+}
+
+body {
+  margin: 0;
+  display: flex;
+  place-items: center;
+  min-width: 320px;
+  min-height: 100vh;
+  background: #000000;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: 'Space Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  font-weight: 700;
+}
+
+h1 {
+  font-size: 2.5em;
+  line-height: 1.1;
+}
+
+button {
+  border-radius: 2px;
+  border: 2px solid #ffffff;
+  padding: 0.6em 1.2em;
+  font-size: 1em;
+  font-weight: 600;
+  font-family: 'Space Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  background-color: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+button:hover {
+  border-color: #00FF00;
+  color: #00FF00;
+  background-color: rgba(0, 255, 0, 0.1);
+}
+
+button:focus,
+button:focus-visible {
+  outline: 2px solid #00FF00;
+  outline-offset: 2px;
+}
+
+/* No light mode - industrial design is dark only */
