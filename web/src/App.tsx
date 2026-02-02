@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import './App.css'
 import { isConnected, requestAccess, signTransaction } from "@stellar/freighter-api";
 import { TransactionBuilder, Networks, Operation, Horizon } from "@stellar/stellar-sdk";
@@ -51,7 +51,8 @@ import {
 
 // Config
 const server = new Horizon.Server("https://horizon-testnet.stellar.org");
-const AGENT_ADDRESS = "0xf913c4dde49ac8CA1713e531D976f915DBc5AbEe";
+const AGENT_ADDRESS = "0xf913c4dde49ac8CA1713e531D976f915DBc5AbEe"; // XMTP address
+const AGENT_STELLAR_ADDRESS = "GDWGG4SFRAEDSPMWBZF3CE66GT5CIPFXPTWRO3Q5HHWTHXROMSXQYD5J"; // Stellar escrow address
 const AGENT_INBOX_ID = "ed0eeb26bcc61b440f06f1a49b256ea1399a5bdc66019021f7245c089171675a";
 
 // Types
@@ -118,6 +119,48 @@ function App() {
   );
 }
 
+// Helper functions for localStorage persistence
+const loadFromStorage = <T,>(key: string, defaultValue: T): T => {
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      // Restore Date objects for messages
+      if (key === 'larky_messages' && Array.isArray(parsed)) {
+        return parsed.map((m: any) => ({
+          ...m,
+          timestamp: new Date(m.timestamp)
+        })) as T;
+      }
+      return parsed;
+    }
+  } catch (e) {
+    console.error(`Failed to load ${key} from localStorage:`, e);
+  }
+  return defaultValue;
+};
+
+const saveToStorage = (key: string, value: any) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.error(`Failed to save ${key} to localStorage:`, e);
+  }
+};
+
+// Default contacts
+const defaultContacts: Contact[] = [
+  {
+    id: 'agent-1',
+    name: 'Larky Agent',
+    address: AGENT_ADDRESS,
+    type: 'bot',
+    lastMessage: 'Ready to help with your projects!',
+    online: true,
+    unread: 0
+  }
+];
+
 // Inner component that can use notifications
 function AppContent() {
   const { addNotification } = useNotifications();
@@ -129,23 +172,13 @@ function AppContent() {
   const [xlmBalance, setXlmBalance] = useState<string>("0");
   const [balances, setBalances] = useState<Record<string, string>>({});
   const [myInboxId, setMyInboxId] = useState<string>("");
-  const [userName, setUserName] = useState<string>("You");
+  const [userName, setUserName] = useState<string>(() => loadFromStorage('larky_username', 'You'));
 
-  // UI State
+  // UI State - with localStorage persistence
   const [activeContact, setActiveContact] = useState<Contact | null>(null);
   const [inputValue, setInputValue] = useState('');
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [contacts, setContacts] = useState<Contact[]>([
-    {
-      id: 'agent-1',
-      name: 'Larky Agent',
-      address: AGENT_ADDRESS,
-      type: 'bot',
-      lastMessage: 'Ready to help with your projects!',
-      online: true,
-      unread: 0
-    }
-  ]);
+  const [messages, setMessages] = useState<Message[]>(() => loadFromStorage('larky_messages', []));
+  const [contacts, setContacts] = useState<Contact[]>(() => loadFromStorage('larky_contacts', defaultContacts));
   const [searchQuery, setSearchQuery] = useState('');
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -207,6 +240,48 @@ function AppContent() {
   const [analyticsData, setAnalyticsData] = useState<AnalyticsData>(() => generateSampleAnalytics());
   const [showAnalytics, setShowAnalytics] = useState(false);
 
+  // Ref to track seen message IDs (persists across re-renders)
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
+
+  // Populate seenMessageIdsRef with existing messages from localStorage on mount
+  useEffect(() => {
+    messages.forEach(msg => {
+      seenMessageIdsRef.current.add(msg.id);
+      // Use content-only hash for deduplication (ignores sender format differences)
+      const contentOnlyHash = `content:${msg.content.substring(0, 150)}`;
+      seenMessageIdsRef.current.add(contentOnlyHash);
+      // For FRAME messages, also add the frame ID if available
+      if (msg.frame?.id) {
+        seenMessageIdsRef.current.add(`frame:${msg.frame.id}`);
+      }
+    });
+  }, []); // Only run once on mount
+
+  // Persist messages to localStorage
+  useEffect(() => {
+    if (messages.length > 0) {
+      saveToStorage('larky_messages', messages);
+    }
+  }, [messages]);
+
+  // Persist contacts to localStorage
+  useEffect(() => {
+    saveToStorage('larky_contacts', contacts);
+  }, [contacts]);
+
+  // Persist username to localStorage
+  useEffect(() => {
+    saveToStorage('larky_username', userName);
+  }, [userName]);
+
+  // Restore activeContact from contacts on load
+  useEffect(() => {
+    const agentContact = contacts.find(c => c.id === 'agent-1');
+    if (agentContact && !activeContact) {
+      setActiveContact(agentContact);
+    }
+  }, []);
+
   // Check existing wallet connection
   useEffect(() => {
     checkWalletConnection();
@@ -230,7 +305,26 @@ function AppContent() {
           if (msg.senderInboxId === xmtpClient.inboxId) continue;
 
           const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
+
+          // Deduplicate messages using ref (persists across re-renders)
+          // Use message ID, content-only hash, and frame ID for thorough deduplication
+          const msgId = msg.id || `${Date.now()}-${Math.random()}`;
+          const contentOnlyHash = `content:${content.substring(0, 150)}`;
+
+          // Check for duplicates before processing
+          if (seenMessageIdsRef.current.has(msgId) || seenMessageIdsRef.current.has(contentOnlyHash)) continue;
+
+          // For FRAME messages, also check gigId to prevent duplicate proposals
           const isFrame = content.includes("[FRAME:");
+          if (isFrame) {
+            const parts = content.split("|");
+            const gigId = parts[3]?.trim();
+            if (gigId && seenMessageIdsRef.current.has(`frame:${gigId}`)) continue;
+            if (gigId) seenMessageIdsRef.current.add(`frame:${gigId}`);
+          }
+
+          seenMessageIdsRef.current.add(msgId);
+          seenMessageIdsRef.current.add(contentOnlyHash);
           const isFile = content.includes("[FILE:");
           const isInvoice = content.includes("[INVOICE:") || content.includes("[INVOICE_EXPORT:");
 
@@ -251,19 +345,68 @@ function AppContent() {
           if (isFrame) {
             const parts = content.split("|");
             if (parts.length >= 3) {
+              // Extract amount and currency from parts[2] (e.g., "100 XLM")
+              const amountPart = parts[2]?.replace(']', '').trim() || '50 XLM';
+              const amountMatch = amountPart.match(/(\d+(?:\.\d+)?)\s*(\w+)/);
+              const amount = amountMatch?.[1] || '50';
+              const currency = amountMatch?.[2] || 'XLM';
+
+              // Extract gigId from parts[3]
+              const gigId = parts[3]?.trim() || `gig-${Date.now()}`;
+
+              // Parse milestones from parts[4] if available
+              let milestones: Milestone[] = [];
+              if (parts[4]) {
+                try {
+                  const milestonesJson = parts[4].replace(']', '').trim();
+                  const parsedMilestones = JSON.parse(milestonesJson);
+                  const totalAmount = parseFloat(amount);
+                  milestones = parsedMilestones.map((m: any, idx: number) => ({
+                    id: `${gigId}-m${idx}`,
+                    title: m.title,
+                    amount: ((m.percentage / 100) * totalAmount).toFixed(4),
+                    percentage: m.percentage,
+                    status: idx === 0 ? 'in_progress' as MilestoneStatus : 'locked' as MilestoneStatus
+                  }));
+                } catch (e) {
+                  console.error("Failed to parse milestones:", e);
+                }
+              }
+
               newMsg.frame = {
-                id: msg.id || Date.now().toString(),
+                id: gigId,
                 title: parts[1]?.trim() || 'Gig Proposal',
                 description: 'AI-generated proposal',
-                amount: parts[2]?.replace(']', '').replace('XLM', '').trim() || '50',
-                currency: 'XLM',
-                recipient: walletAddress || AGENT_ADDRESS,
+                amount: amount,
+                currency: currency,
+                recipient: AGENT_STELLAR_ADDRESS, // Use agent's Stellar address for escrow
                 status: 'pending'
               };
+
+              // Update contact's escrow with milestones
+              if (milestones.length > 0) {
+                setContacts(prev => prev.map(c =>
+                  c.id === 'agent-1' ? {
+                    ...c,
+                    escrow: {
+                      amount: amount,
+                      currency: currency,
+                      type: 'milestone',
+                      gigId: gigId,
+                      milestones: milestones,
+                      currentMilestoneIndex: 0
+                    }
+                  } : c
+                ));
+              }
             }
           }
 
-          setMessages(prev => [...prev, newMsg]);
+          // Add message only if not already in state (prevents localStorage duplicates)
+          setMessages(prev => {
+            if (prev.some(m => m.id === newMsg.id)) return prev;
+            return [...prev, newMsg];
+          });
 
           // Send notification for new message
           if (isFrame) {
@@ -566,7 +709,7 @@ function AppContent() {
         .setTimeout(30)
         .build();
 
-      const signedResult = await signTransaction(tx.toXDR(), { network: "TESTNET" } as any);
+      const signedResult = await signTransaction(tx.toXDR(), { networkPassphrase: Networks.TESTNET });
 
       if (signedResult.signedTxXdr) {
         const txToSubmit = TransactionBuilder.fromXDR(signedResult.signedTxXdr, Networks.TESTNET);
@@ -644,17 +787,17 @@ function AppContent() {
     setMyInboxId("");
     setActiveContact(null);
     setMessages([]);
-    setContacts([{
-      id: 'agent-1',
-      name: 'Larky Agent',
-      address: AGENT_ADDRESS,
-      type: 'bot',
-      lastMessage: 'Ready to help with your projects!',
-      online: true,
-      unread: 0
-    }]);
+    setContacts(defaultContacts);
+
+    // Clear deduplication tracking
+    seenMessageIdsRef.current.clear();
+
+    // Clear localStorage
+    localStorage.removeItem('larky_messages');
+    localStorage.removeItem('larky_contacts');
+
     // Show logout message
-    alert("Logged out! You can now connect with a different wallet/identity.");
+    alert("Logged out! Chat history cleared. You can now connect with a different wallet/identity.");
   };
 
   const filteredContacts = contacts.filter(c => 

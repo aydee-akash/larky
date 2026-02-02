@@ -342,6 +342,31 @@ export async function initDB() {
     CREATE INDEX IF NOT EXISTS idx_dispute_jurors_juror ON dispute_jurors(juror_address);
   `);
 
+  // Migration: Add missing columns to existing tables
+  const migrations = [
+    { table: 'gigs', column: 'currency', type: "TEXT DEFAULT 'XLM'" },
+    { table: 'gigs', column: 'escrow_type', type: "TEXT DEFAULT 'simple'" },
+    { table: 'gigs', column: 'milestone_count', type: "INTEGER DEFAULT 0" },
+    { table: 'gigs', column: 'current_milestone', type: "INTEGER DEFAULT 0" },
+    { table: 'milestones', column: 'currency', type: "TEXT DEFAULT 'XLM'" },
+    { table: 'time_sessions', column: 'currency', type: "TEXT DEFAULT 'XLM'" },
+    { table: 'invoices', column: 'currency', type: "TEXT DEFAULT 'XLM'" },
+    { table: 'disputes', column: 'currency', type: "TEXT DEFAULT 'XLM'" },
+    { table: 'juror_pool', column: 'currency', type: "TEXT DEFAULT 'XLM'" },
+  ];
+
+  for (const migration of migrations) {
+    try {
+      await db.run(`ALTER TABLE ${migration.table} ADD COLUMN ${migration.column} ${migration.type}`);
+      console.log(`  ✅ Added column ${migration.column} to ${migration.table}`);
+    } catch (e: any) {
+      // Column already exists - this is fine
+      if (!e.message.includes('duplicate column name')) {
+        console.error(`  ⚠️ Migration error for ${migration.table}.${migration.column}:`, e.message);
+      }
+    }
+  }
+
   console.log('✅ Database: Tables Ready (Users, Gigs, Payments, Milestones, Reputation, TimeSessions, Invoices, Disputes, JurorPool)');
   return db;
 }
